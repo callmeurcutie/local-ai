@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using NetAdminKI.Components;
 using NetAdminKI.Data;
@@ -22,7 +23,6 @@ builder.Services.AddSingleton(configuredMachines);
 var connectionString = builder.Configuration.GetConnectionString("NetAdminDb")
     ?? throw new InvalidOperationException("ConnectionStrings:NetAdminDb fehlt.");
 
-// Factory statt AddDbContext: in Blazor Server erzeugt jede Operation einen eigenen, kurzlebigen Kontext.
 builder.Services.AddDbContextFactory<AppDbContext>(o => o
     .UseNpgsql(connectionString)
     .UseSnakeCaseNamingConvention());
@@ -33,7 +33,14 @@ builder.Services.AddSingleton<FindingRepository>();
 builder.Services.AddSingleton<ReportRepository>();
 builder.Services.AddSingleton<SettingsRepository>();
 
-// --- llama.cpp (lokal, OpenAI-kompatible API) --------------------------------
+var keysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(keysPath))
+{
+    builder.Services.AddDataProtection()
+        .SetApplicationName("NetAdminKI")
+        .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+}
+
 builder.Services.AddHttpClient(LlamaCppClient.HttpClientName, c =>
     c.Timeout = TimeSpan.FromSeconds(Math.Max(30, llamaSettings.TimeoutSeconds)));
 builder.Services.AddSingleton<LlamaCppClient>();
