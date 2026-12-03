@@ -1,0 +1,180 @@
+@page "/berichte"
+@implements IDisposable
+@inject ReportService ReportSvc
+@inject ReportRepository ReportRepo
+@inject SettingsRepository SettingsRepo
+@inject MachineMonitor Monitor
+@inject IJSRuntime JS
+
+<PageTitle>Statusberichte – NetAdmin KI</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Statusberichte</h1>
+        <p class="muted">Berichte auf Wunsch oder automatisch in regelmäßigen Abständen. Alle Berichte werden in der Datenbank gespeichert.</p>
+    </div>
+    <button class="btn" @onclick="Generate" disabled="@busy">@(busy ? "Erstelle Bericht …" : "Bericht jetzt erstellen")</button>
+</div>
+
+<section class="panel">
+    <div class="toolbar">
+        <div class="field inline">
+            <label for="interval">Automatischer Bericht</label>
+            <select id="interval" @bind="interval" @bind:after="SaveInterval">
+                @foreach (var i in ReportService.Intervals)
+                {
+                    <option value="@i">@i</option>
+                }
+            </select>
+        </div>
+        <span class="muted small">
+            @if (nextRunUtc is { } next)
+            {
+                <span>Nächster automatischer Bericht: @next.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</span>
+            }
+            else
+            {
+                <span>Automatische Berichte sind ausgeschaltet.</span>
+            }
+        </span>
+    </div>
+</section>
+
+@if (error is not null)
+{
+    <div class="notice warn">@error</div>
+}
+
+<div class="report-layout">
+    <section class="panel report-list">
+        <h2>Archiv</h2>
+        @if (reports.Count == 0)
+        {
+            <p class="muted">Noch keine Berichte vorhanden.</p>
+        }
+        <ul>
+            @foreach (var r in reports)
+            {
+                <li class="@(Current?.Id == r.Id ? "active" : "")" @onclick="() => selectedId = r.Id">
+                    <strong>@r.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</strong>
+                    <small>@r.Trigger · @(r.UsedAi ? "KI" : "Vorlage") · @r.OpenFindings offen</small>
+                </li>
+            }
+        </ul>
+    </section>
+
+    <section class="panel report-view">
+        @if (Current is null)
+        {
+            <p class="muted">Wählen Sie links einen Bericht aus oder erstellen Sie einen neuen.</p>
+        }
+        else
+        {
+            <div class="report-stats">
+                <span><strong>@Current.MachinesOnline / @Current.MachinesTotal</strong> Maschinen erreichbar</span>
+                <span><strong>@Current.OpenFindings</strong> offen</span>
+                <span class="@(Current.CriticalFindings > 0 ? "bad-text" : "")"><strong>@Current.CriticalFindings</strong> kritisch</span>
+                <span class="muted">Zeitraum @Current.PeriodFrom.ToLocalTime().ToString("dd.MM. HH:mm") – @Current.PeriodTo.ToLocalTime().ToString("dd.MM. HH:mm")</span>
+            </div>
+            <div class="toolbar">
+                <span class="muted small">
+                    @Current.Trigger erstellt · @(Current.UsedAi ? $"von der KI formuliert ({Current.ModelName})" : "aus Vorlage")
+                </span>
+                <span class="spacer"></span>
+                <button class="btn small ghost" @onclick="Copy">@(copied ? "Kopiert" : "Markdown kopieren")</button>
+            </div>
+            <div class="md">@((MarkupString)MarkdownLite.ToHtml(Current.Markdown))</div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<ReportEntity> reports = new();
+    private long? selectedId;
+    private string interval = ReportService.Intervals[0];
+    private DateTime? nextRunUtc;
+    private bool busy;
+    private bool copied;
+    private string? error;
+
+    private ReportEntity? Current => reports.FirstOrDefault(r => r.Id == selectedId) ?? reports.FirstOrDefault();
+
+    protected override async Task OnInitializedAsync()
+    {
+        ReportRepo.Changed += OnReportsChanged;
+        try
+        {
+            interval = await SettingsRepo.GetReportIntervalAsync();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            error = "Datenbank nicht erreichbar: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        reports = await ReportRepo.ListAsync(100);
+        nextRunUtc = await ReportSvc.GetNextRunUtcAsync();
+    }
+
+    // z. B. wenn der Zeitplan im Hintergrund einen Bericht erstellt hat
+    private void OnReportsChanged() => InvokeAsync(async () =>
+    {
+        try { await LoadAsync(); } catch (Exception) { /* Anzeige bleibt wie sie ist */ }
+        StateHasChanged();
+    });
+
+    private async Task SaveInterval()
+    {
+        error = null;
+        try
+        {
+            await SettingsRepo.SetReportIntervalAsync(interval);
+            nextRunUtc = await ReportSvc.GetNextRunUtcAsync();
+        }
+        catch (Exception ex)
+        {
+            error = "Intervall konnte nicht gespeichert werden: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private async Task Generate()
+    {
+        busy = true;
+        error = null;
+        copied = false;
+        try
+        {
+            await Monitor.RefreshAsync();
+            var report = await ReportSvc.GenerateAsync(ReportTrigger.Manuell);
+            await LoadAsync();
+            selectedId = report.Id;
+        }
+        catch (Exception ex)
+        {
+            error = "Bericht konnte nicht erstellt werden: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task Copy()
+    {
+        if (Current is null) return;
+        try
+        {
+            await JS.InvokeVoidAsync("netadmin.copy", Current.Markdown);
+            copied = true;
+        }
+        catch (Exception)
+        {
+            error = "Kopieren wird von diesem Browser nicht unterstützt.";
+        }
+    }
+
+    public void Dispose() => ReportRepo.Changed -= OnReportsChanged;
+}

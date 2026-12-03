@@ -1,0 +1,66 @@
+<article class="finding @($"sev-{Finding.Severity.ToString().ToLowerInvariant()}") @(Status == FindingStatus.Erledigt ? "done" : "")">
+    <header>
+        <span class="chip @Categories.CssClass(Finding.Category)">@Finding.Category</span>
+        <span class="sev-label">@Finding.Severity</span>
+        @if (!string.IsNullOrEmpty(Source))
+        {
+            <span class="muted small">@Source</span>
+        }
+        @if (Status is not null)
+        {
+            <span class="spacer"></span>
+            <span class="pill @(Status == FindingStatus.Erledigt ? "ok" : "")">@Status</span>
+            <button class="btn small ghost" disabled="@Busy" @onclick="() => OnToggleStatus.InvokeAsync()">
+                @(Status == FindingStatus.Offen ? "Als erledigt markieren" : "Wieder öffnen")
+            </button>
+        }
+    </header>
+    <h3>@Finding.Title</h3>
+    @if (!string.IsNullOrWhiteSpace(Finding.Explanation))
+    {
+        <p>@Finding.Explanation</p>
+    }
+    <div class="finding-cols">
+        @if (Finding.Causes.Count > 0)
+        {
+            <div>
+                <h4>Mögliche Ursachen</h4>
+                <ul>
+                    @foreach (var c in Finding.Causes)
+                    {
+                        <li>@c</li>
+                    }
+                </ul>
+            </div>
+        }
+        @if (Finding.Steps.Count > 0)
+        {
+            <div>
+                <h4>Empfohlene Schritte</h4>
+                <ol>
+                    @foreach (var s in Finding.Steps)
+                    {
+                        <li>@s</li>
+                    }
+                </ol>
+            </div>
+        }
+    </div>
+    @if (Finding.LogLines.Count > 0)
+    {
+        <details>
+            <summary>Betroffene Logzeilen (@Finding.LogLines.Count)</summary>
+            <pre class="log">@string.Join("\n", Finding.LogLines)</pre>
+        </details>
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public Finding Finding { get; set; } = default!;
+    [Parameter] public string? Source { get; set; }
+
+    /// <summary>Nur gesetzt, wenn das Finding aus der Datenbank kommt – dann wird der Status-Button angezeigt.</summary>
+    [Parameter] public FindingStatus? Status { get; set; }
+    [Parameter] public EventCallback OnToggleStatus { get; set; }
+    [Parameter] public bool Busy { get; set; }
+}

@@ -1,0 +1,6 @@
+Dec  2 10:58:02 sw-core %SYS-5-CONFIG_I: Configured from console by admin on vty0
+Dec  2 11:02:18 sw-core %LINK-3-UPDOWN: Interface GigabitEthernet1/0/24, changed state to down
+Dec  2 11:02:31 sw-core %LINK-3-UPDOWN: Interface GigabitEthernet1/0/24, changed state to up
+Dec  2 11:03:05 sw-core %LINK-3-UPDOWN: Interface GigabitEthernet1/0/24, changed state to down
+Dec  2 11:05:51 sw-core %SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port Gi1/0/12 with BPDU Guard enabled. Disabling port.
+Dec  2 11:06:10 sw-core %CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on GigabitEthernet1/0/7 (not half duplex)

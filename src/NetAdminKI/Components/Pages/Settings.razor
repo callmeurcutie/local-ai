@@ -1,0 +1,158 @@
+@page "/einstellungen"
+@inject LlamaSettings S
+@inject LlamaCppClient Llama
+@inject SettingsRepository SettingsRepo
+
+<PageTitle>Einstellungen – NetAdmin KI</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Einstellungen</h1>
+        <p class="muted">Die Aufbewahrungsfrist wird in der Datenbank gespeichert. Die KI-Einstellungen gelten bis zum Neustart; dauerhafte Werte stehen in <code>appsettings.json</code>.</p>
+    </div>
+</div>
+
+<div class="grid-2">
+    <section class="panel">
+        <h2>Datenhaltung</h2>
+        <div class="field">
+            <label for="retention">Aufbewahrungsfrist für Logdateien (Tage)</label>
+            <input id="retention" type="number" min="@SettingsRepository.MinRetentionDays" max="@SettingsRepository.MaxRetentionDays"
+                   @bind="retentionDays" />
+        </div>
+        <p class="muted small">
+            Gespeicherte Logdateien, die älter sind, werden automatisch gelöscht (Prüfung alle 6 Stunden).
+            Auffälligkeiten und Statusberichte bleiben erhalten.
+        </p>
+        <div class="toolbar">
+            <button class="btn" @onclick="SaveRetention" disabled="@saving">@(saving ? "Speichere …" : "Speichern")</button>
+            @if (retentionMessage is not null)
+            {
+                <span class="small @(retentionOk ? "ok-text" : "bad-text")">@retentionMessage</span>
+            }
+        </div>
+
+        <h2>Maschinen</h2>
+        <p class="muted small">Überwachte Maschinen werden auf der Seite <a href="maschinen">Maschinen</a> verwaltet.</p>
+
+        <h2>Datenschutz</h2>
+        <ul class="plain">
+            <li>Anfragen an die KI gehen ausschließlich an die eingetragenen lokalen llama.cpp-Adressen.</li>
+            <li>Logs werden im Original in der lokalen PostgreSQL-Datenbank gespeichert und nach der Aufbewahrungsfrist gelöscht.</li>
+            <li>Das System macht nur Vorschläge – es führt keine Änderungen an Netzwerkkonfigurationen oder produktiven Systemen aus.</li>
+        </ul>
+    </section>
+
+    <section class="panel">
+        <h2>KI-Engine (llama.cpp)</h2>
+
+        <div class="field">
+            <label for="url1">Server Basismodell</label>
+            <input id="url1" @bind="S.BaseUrl" />
+            @StatusLine(baseOk)
+        </div>
+        <div class="field">
+            <label for="url2">Server angepasstes Modell</label>
+            <input id="url2" @bind="S.BaseUrlAngepasst" />
+            @StatusLine(tunedOk)
+        </div>
+        <div class="field">
+            <label for="model">Modellname</label>
+            <input id="model" @bind="S.Model" />
+        </div>
+        <div class="field-row">
+            <div class="field">
+                <label for="temp">Temperatur</label>
+                <input id="temp" type="number" step="0.1" min="0" max="2" @bind="S.Temperature" />
+            </div>
+            <div class="field">
+                <label for="tokens">Max. Tokens</label>
+                <input id="tokens" type="number" step="100" min="100" @bind="S.MaxTokens" />
+            </div>
+        </div>
+
+        <label class="check"><input type="checkbox" @bind="S.UseAi" /> KI-Analyse verwenden (aus = regelbasierter Modus)</label>
+        <label class="check"><input type="checkbox" @bind="S.DisableThinking" /> Qwen3-Denkmodus abschalten (<code>/no_think</code>) – schnellere Antworten</label>
+
+        <div class="toolbar">
+            <button class="btn" @onclick="TestConnection" disabled="@testing">@(testing ? "Teste …" : "Verbindung testen")</button>
+        </div>
+    </section>
+</div>
+
+@code {
+    private int retentionDays = SettingKeys.DefaultRetentionDays;
+    private bool saving;
+    private string? retentionMessage;
+    private bool retentionOk;
+
+    private bool testing;
+    private bool? baseOk;
+    private bool? tunedOk;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            retentionDays = await SettingsRepo.GetRetentionDaysAsync();
+        }
+        catch (Exception ex)
+        {
+            retentionOk = false;
+            retentionMessage = "Datenbank nicht erreichbar: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private async Task SaveRetention()
+    {
+        saving = true;
+        try
+        {
+            await SettingsRepo.SetRetentionDaysAsync(retentionDays);
+            retentionOk = true;
+            retentionMessage = $"Gespeichert: {retentionDays} Tage.";
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            retentionOk = false;
+            retentionMessage = $"Bitte einen Wert zwischen {SettingsRepository.MinRetentionDays} und {SettingsRepository.MaxRetentionDays} eingeben.";
+        }
+        catch (Exception ex)
+        {
+            retentionOk = false;
+            retentionMessage = "Speichern fehlgeschlagen: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task TestConnection()
+    {
+        testing = true;
+        try
+        {
+            var a = Llama.CheckHealthAsync(S.BaseUrl);
+            var b = Llama.CheckHealthAsync(S.BaseUrlAngepasst);
+            baseOk = await a;
+            tunedOk = await b;
+        }
+        finally
+        {
+            testing = false;
+        }
+    }
+
+    private RenderFragment StatusLine(bool? ok) => __builder =>
+    {
+        if (ok == true)
+        {
+            <span class="ok-text small">✓ erreichbar</span>
+        }
+        else if (ok == false)
+        {
+            <span class="bad-text small">✗ nicht erreichbar (läuft llama-server?)</span>
+        }
+    };
+}

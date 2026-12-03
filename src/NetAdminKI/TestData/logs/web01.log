@@ -1,0 +1,6 @@
+Dec  2 06:00:01 web01 certwatch: SSL certificate /etc/ssl/web01.crt expires in 3 days
+Dec  2 08:06:55 web01 systemd-resolved[402]: nameserver 10.0.0.2 is not responding, using degraded feature set
+Dec  2 10:21:08 web01 kernel: Out of memory: Killed process 3312 (java) total-vm:8123456kB
+Dec  2 12:00:01 web01 apache2[3390]: AH00526: Syntax error on line 42 of /etc/apache2/sites-enabled/intranet.conf
+Dec  2 12:00:03 web01 systemd[1]: apache2.service: Failed with result 'exit-code'.
+Dec  2 12:00:03 web01 systemd[1]: Failed to start The Apache HTTP Server.

@@ -1,0 +1,74 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject LlamaCppClient Llama
+@inject LlamaSettings Settings
+
+<div class="shell">
+    <aside class="side">
+        <a class="brand" href="">
+            <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
+                <rect x="1" y="1" width="38" height="38" rx="9" fill="#12302b" stroke="#2fd1a8" stroke-width="1.5" />
+                <circle cx="20" cy="11" r="3.2" fill="#2fd1a8" />
+                <circle cx="10" cy="28" r="3.2" fill="#2fd1a8" />
+                <circle cx="30" cy="28" r="3.2" fill="#2fd1a8" />
+                <path d="M20 14 L10 25 M20 14 L30 25 M13 28 H27" stroke="#2fd1a8" stroke-width="1.6" fill="none" />
+            </svg>
+            <span>
+                <strong>NetAdmin KI</strong>
+                <small>Lokaler Netzwerkassistent</small>
+            </span>
+        </a>
+
+        <nav class="nav">
+            <NavLink href="" Match="NavLinkMatch.All">Übersicht</NavLink>
+            <NavLink href="maschinen">Maschinen</NavLink>
+            <NavLink href="logs">Log-Analyse</NavLink>
+            <NavLink href="assistent">KI-Assistent</NavLink>
+            <NavLink href="berichte">Statusberichte</NavLink>
+            <NavLink href="tests">Testfälle</NavLink>
+            <NavLink href="einstellungen">Einstellungen</NavLink>
+        </nav>
+
+        <div class="engine">
+            <span class="dot @DotClass"></span>
+            <div>
+                <strong>llama.cpp · @Settings.Model</strong>
+                <small>@StatusText</small>
+            </div>
+            <button class="icon-btn" title="Verbindung erneut prüfen" @onclick="Recheck">↻</button>
+        </div>
+        <p class="privacy">Alle Daten werden lokal verarbeitet. Es werden keine Änderungen automatisch an Systemen ausgeführt.</p>
+    </aside>
+
+    <main class="main">
+        @Body
+    </main>
+</div>
+
+<div id="blazor-error-ui">
+    Ein unerwarteter Fehler ist aufgetreten.
+    <a href="" class="reload">Neu laden</a>
+    <a class="dismiss">✕</a>
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Llama.StatusChanged += OnStatusChanged;
+        if (Llama.IsOnline is null) await Llama.CheckHealthAsync();
+    }
+
+    private void OnStatusChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task Recheck() => await Llama.CheckHealthAsync();
+
+    private string DotClass => !Settings.UseAi ? "off"
+        : Llama.IsOnline == true ? "ok"
+        : Llama.IsOnline == false ? "bad" : "wait";
+
+    private string StatusText => !Settings.UseAi ? "KI aus – Regelmodus"
+        : Llama.IsOnline == true ? "verbunden"
+        : Llama.IsOnline == false ? "nicht erreichbar – Regel-Fallback" : "wird geprüft …";
+
+    public void Dispose() => Llama.StatusChanged -= OnStatusChanged;
+}

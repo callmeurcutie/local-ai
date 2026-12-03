@@ -1,0 +1,7 @@
+Dec  2 07:55:00 dc01 dhcpd[911]: DHCPREQUEST for 10.0.20.41 from 3c:22:fb:10:aa:01 via eth0
+Dec  2 07:58:11 dc01 dhcpd[911]: DHCPDISCOVER from 00:1a:2b:3c:4d:5e via eth0: network 10.0.20.0/24: no free leases
+Dec  2 07:58:40 dc01 dhcpd[911]: DHCPDISCOVER from 00:1a:2b:3c:4d:77 via eth0: network 10.0.20.0/24: no free leases
+Dec  2 08:02:40 dc01 named[812]: zone intranet.local/IN: refresh: failure trying master 10.0.0.3#53
+02.12.2026 08:11:30 dc01 Security EventID 4625: Ein Konto konnte nicht angemeldet werden. Benutzer: m.schulz, Fehlercode 0xC000006A
+02.12.2026 08:11:52 dc01 Security EventID 4740: Ein Benutzerkonto wurde gesperrt. Benutzer: m.schulz
+02.12.2026 12:15:40 dc01 Service Control Manager EventID 7031: Der Dienst „Druckwarteschlange“ wurde unerwartet beendet.

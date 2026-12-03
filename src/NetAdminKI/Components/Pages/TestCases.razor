@@ -1,0 +1,156 @@
+@page "/tests"
+@inject TestCaseService Tests
+@inject LlamaSettings Settings
+
+<PageTitle>Testfälle – NetAdmin KI</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Testfälle &amp; Modellvergleich</h1>
+        <p class="muted">
+            @Tests.Cases.Count vorbereitete Testfälle. Ziel laut Projektantrag: mindestens @TestCaseService.TargetAccuracy.ToString("0") % korrekt kategorisiert.
+            Verglichen werden das unveränderte Basismodell und die angepasste Modellvariante.
+        </p>
+    </div>
+    <div class="actions">
+        @if (running is not null)
+        {
+            <button class="btn ghost" @onclick="Cancel">Abbrechen</button>
+        }
+        <button class="btn ghost" @onclick="() => Run(TestCaseService.Basis)" disabled="@(running is not null)">Basismodell testen</button>
+        <button class="btn" @onclick="() => Run(TestCaseService.Angepasst)" disabled="@(running is not null)">Angepasstes Modell testen</button>
+    </div>
+</div>
+
+@if (!Settings.UseAi)
+{
+    <div class="notice warn">KI ist deaktiviert – die Testläufe verwenden die regelbasierte Klassifizierung (Vergleichsbasis).</div>
+}
+
+@if (running is not null)
+{
+    <section class="panel">
+        <p>Testlauf „@running“: @done von @Tests.Cases.Count</p>
+        <div class="progress"><span style="width:@(Pct(done, Tests.Cases.Count))%"></span></div>
+    </section>
+}
+
+@if (error is not null)
+{
+    <div class="notice warn">@error</div>
+}
+
+<div class="grid-2">
+    @foreach (var variant in new[] { TestCaseService.Basis, TestCaseService.Angepasst })
+    {
+        var run = Tests.LastRun(variant);
+        <section class="panel score">
+            <h2>@(variant == TestCaseService.Basis ? "Basismodell" : "Angepasstes Modell")</h2>
+            @if (run is null)
+            {
+                <p class="muted">Noch nicht getestet.</p>
+            }
+            else
+            {
+                <div class="score-value @(run.Accuracy >= TestCaseService.TargetAccuracy ? "pass" : "fail")">
+                    @run.Accuracy.ToString("0") %
+                    <small>@run.CorrectCount / @run.Results.Count korrekt</small>
+                </div>
+                <div class="meter">
+                    <span class="meter-fill @(run.Accuracy >= TestCaseService.TargetAccuracy ? "pass" : "fail")" style="width:@(Pct(run.CorrectCount, run.Results.Count))%"></span>
+                    <span class="meter-target" style="left:@(TestCaseService.TargetAccuracy.ToString("0"))%" title="Ziel 80 %"></span>
+                </div>
+                <p class="muted small">
+                    @(run.Accuracy >= TestCaseService.TargetAccuracy ? "Ziel erreicht." : "Ziel nicht erreicht.")
+                    Ø @((run.AvgMillis / 1000.0).ToString("0.00")) s pro Testfall · @run.Mode · @run.Started.ToString("dd.MM. HH:mm")
+                </p>
+            }
+        </section>
+    }
+</div>
+
+<section class="panel">
+    <h2>Ergebnisse je Testfall</h2>
+    <div class="scroll">
+        <table class="tbl">
+            <thead>
+                <tr>
+                    <th class="num">#</th>
+                    <th>Logmeldung</th>
+                    <th>Erwartet</th>
+                    <th>Basismodell</th>
+                    <th>Angepasst</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var tc in Tests.Cases)
+                {
+                    <tr>
+                        <td class="num">@tc.Id</td>
+                        <td class="mono logcell">@tc.Log</td>
+                        <td><span class="chip small @Categories.CssClass(tc.Expected)">@tc.Expected</span></td>
+                        <td>@ResultCell(Tests.LastRun(TestCaseService.Basis)?.For(tc.Id))</td>
+                        <td>@ResultCell(Tests.LastRun(TestCaseService.Angepasst)?.For(tc.Id))</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    private string? running;
+    private int done;
+    private string? error;
+    private CancellationTokenSource? cts;
+
+    private static string Pct(int part, int total) =>
+        (total == 0 ? 0 : part * 100.0 / total).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    private RenderFragment ResultCell(TestResult? r) => __builder =>
+    {
+        if (r is null)
+        {
+            <span class="muted">–</span>
+        }
+        else
+        {
+            <span class="@(r.Correct ? "ok-text" : "bad-text")" title="@r.Error">
+                @(r.Correct ? "✓" : "✗") @r.Predicted
+            </span>
+        }
+    };
+
+    private async Task Run(string variant)
+    {
+        running = variant;
+        done = 0;
+        error = null;
+        cts = new CancellationTokenSource();
+        var progress = new Progress<int>(n =>
+        {
+            done = n;
+            InvokeAsync(StateHasChanged);
+        });
+        try
+        {
+            await Tests.RunAsync(variant, progress, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            error = "Testlauf abgebrochen.";
+        }
+        catch (Exception ex)
+        {
+            error = "Testlauf fehlgeschlagen: " + ex.Message;
+        }
+        finally
+        {
+            running = null;
+            cts.Dispose();
+            cts = null;
+        }
+    }
+
+    private void Cancel() => cts?.Cancel();
+}

@@ -1,0 +1,329 @@
+@page "/"
+@implements IDisposable
+@inject MachineMonitor Monitor
+@inject FindingRepository Findings
+@inject ReportRepository ReportRepo
+@inject LogIngestService Ingest
+
+<PageTitle>Übersicht – NetAdmin KI</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Netzwerkstatus</h1>
+        <p class="muted">
+            Aktive Maschinen, Erreichbarkeit und offene Auffälligkeiten.
+            @if (Monitor.LastRefresh is { } t)
+            {
+                <span> Zuletzt geprüft um @t.ToString("HH:mm:ss").</span>
+            }
+        </p>
+    </div>
+    <div class="actions">
+        <button class="btn ghost" @onclick="AnalyzeAll" disabled="@(analyzingId is not null)">Alle Logs auswerten</button>
+        <button class="btn" @onclick="Refresh" disabled="@busy">@(busy ? "Prüfe …" : "Jetzt prüfen")</button>
+    </div>
+</div>
+
+@if (dbError is not null)
+{
+    <div class="notice warn">@dbError</div>
+}
+
+<div class="kpis">
+    <div class="kpi">
+        <span class="kpi-label">Maschinen erreichbar</span>
+        <span class="kpi-value">@Online<small> / @Monitor.Statuses.Count</small></span>
+    </div>
+    <div class="kpi @(Critical > 0 ? "kpi-bad" : "")">
+        <span class="kpi-label">Kritische Auffälligkeiten</span>
+        <span class="kpi-value">@Critical</span>
+    </div>
+    <div class="kpi">
+        <span class="kpi-label">Offene Auffälligkeiten</span>
+        <span class="kpi-value">@open.Count</span>
+    </div>
+    <div class="kpi">
+        <span class="kpi-label">Letzter Statusbericht</span>
+        <span class="kpi-value kpi-small">@(lastReportUtc?.ToLocalTime().ToString("dd.MM. HH:mm") ?? "–")</span>
+    </div>
+</div>
+
+@if (message is not null)
+{
+    <div class="notice">
+        @message
+        @if (duplicateFileId is { } dupId)
+        {
+            <button class="btn small ghost" disabled="@(analyzingId is not null)" @onclick="() => Reanalyze(dupId)">Erneut analysieren</button>
+        }
+    </div>
+}
+
+<section class="panel">
+    <h2>Maschinen</h2>
+    @if (Monitor.Statuses.Count == 0)
+    {
+        <p class="muted">Keine aktiven Maschinen. <a href="maschinen">Maschine hinzufügen</a></p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table class="tbl">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Rolle</th>
+                        <th>Adresse</th>
+                        <th>Status</th>
+                        <th class="num">Antwortzeit</th>
+                        <th>Offene Auffälligkeiten</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var s in Monitor.Statuses)
+                    {
+                        var mine = open.Where(f => f.MachineId == s.Machine.Id).ToList();
+                        <tr>
+                            <td><strong>@s.Machine.Name</strong></td>
+                            <td>@s.Machine.Role</td>
+                            <td class="mono">@s.Machine.Host</td>
+                            <td>
+                                @if (s.Online == true)
+                                {
+                                    <span class="pill ok">online</span>
+                                }
+                                else if (s.Online == false)
+                                {
+                                    <span class="pill bad" title="@s.LastError">offline</span>
+                                }
+                                else
+                                {
+                                    <span class="pill">unbekannt</span>
+                                }
+                            </td>
+                            <td class="num mono">@(s.PingMs is { } ms ? $"{ms} ms" : "–")</td>
+                            <td>
+                                @if (mine.Count == 0)
+                                {
+                                    <span class="muted">–</span>
+                                }
+                                else
+                                {
+                                    <span class="pill @SevPill(mine.Max(f => f.Severity))">@mine.Count offen</span>
+                                }
+                            </td>
+                            <td class="num">
+                                @if (Monitor.ResolveLogPath(s.Machine) is not null)
+                                {
+                                    <button class="btn small ghost" disabled="@(analyzingId is not null)" @onclick="() => AnalyzeMachine(s)">
+                                        @(analyzingId == s.Machine.Id ? "Analysiere …" : "Logs auswerten")
+                                    </button>
+                                }
+                                else
+                                {
+                                    <span class="muted small">kein Log-Pfad</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<div class="grid-2">
+    <section class="panel">
+        <h2>Offene Auffälligkeiten nach Kategorie</h2>
+        @if (open.Count == 0)
+        {
+            <p class="muted">Keine offenen Auffälligkeiten.</p>
+        }
+        else
+        {
+            <CategoryBars Findings="openModels" />
+        }
+    </section>
+
+    <section class="panel">
+        <h2>Wichtigste offene Auffälligkeiten</h2>
+        @if (open.Count == 0)
+        {
+            <p class="muted">Keine offenen Auffälligkeiten.</p>
+        }
+        else
+        {
+            <ul class="compact-list">
+                @foreach (var f in open.Take(8))
+                {
+                    <li>
+                        <span class="sev-dot @($"sev-{f.Severity.ToString().ToLowerInvariant()}")"></span>
+                        <span><strong>@f.SourceName</strong> – @f.Title</span>
+                        <span class="chip small @Categories.CssClass(f.Category)">@f.Category</span>
+                        <button class="btn small ghost" title="Als erledigt markieren" @onclick="() => Resolve(f)">Erledigt</button>
+                    </li>
+                }
+            </ul>
+            <a class="btn small ghost" href="logs">Zur Log-Analyse</a>
+        }
+    </section>
+</div>
+
+@code {
+    private List<FindingEntity> open = new();
+    private List<Finding> openModels = new();
+    private DateTime? lastReportUtc;
+    private bool busy;
+    private int? analyzingId;
+    private string? message;
+    private long? duplicateFileId;
+    private string? dbError;
+
+    private int Online => Monitor.Statuses.Count(s => s.Online == true);
+    private int Critical => open.Count(f => f.Severity == Severity.Kritisch);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Monitor.Changed += OnMonitorChanged;
+        Findings.Changed += OnDataChanged;
+        ReportRepo.Changed += OnDataChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            open = await Findings.GetOpenAsync();
+            openModels = open.Select(f => f.ToModel()).ToList();
+            lastReportUtc = await ReportRepo.GetLastCreatedAtAsync();
+            dbError = null;
+        }
+        catch (Exception ex)
+        {
+            dbError = "Datenbank nicht erreichbar: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private void OnMonitorChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnDataChanged() => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task Refresh()
+    {
+        busy = true;
+        try { await Monitor.RefreshAsync(); }
+        finally { busy = false; }
+    }
+
+    private async Task AnalyzeMachine(MachineStatus s)
+    {
+        analyzingId = s.Machine.Id;
+        message = null;
+        duplicateFileId = null;
+        try
+        {
+            var log = await Monitor.ReadLogTailAsync(s.Machine);
+            if (string.IsNullOrWhiteSpace(log))
+            {
+                message = $"Für {s.Machine.Name} ist kein lesbares Log vorhanden.";
+                return;
+            }
+
+            var outcome = await Ingest.ImportAndAnalyzeAsync(log, LogSource.Maschine, s.Machine.Name, s.Machine.Id);
+            if (outcome.IsDuplicate)
+            {
+                message = $"{s.Machine.Name}: Das Log ist unverändert seit dem Import am " +
+                          $"{outcome.LogFile.ImportedAt.ToLocalTime():dd.MM.yyyy 'um' HH:mm}.";
+                duplicateFileId = outcome.LogFile.Id;
+            }
+            else
+            {
+                message = $"{s.Machine.Name}: {outcome.Findings.Count} Auffälligkeit(en) erkannt " +
+                          $"({(outcome.Result!.UsedAi ? "KI" : "regelbasiert")}, {outcome.Result.DurationMs / 1000.0:0.0} s).";
+            }
+        }
+        catch (Exception ex)
+        {
+            message = $"Fehler bei {s.Machine.Name}: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            analyzingId = null;
+        }
+    }
+
+    private async Task Reanalyze(long logFileId)
+    {
+        analyzingId = -1;
+        try
+        {
+            var outcome = await Ingest.ReanalyzeAsync(logFileId);
+            message = $"{outcome.LogFile.SourceName}: erneut analysiert, {outcome.Findings.Count} Auffälligkeit(en).";
+            duplicateFileId = null;
+        }
+        catch (Exception ex)
+        {
+            message = "Erneute Analyse fehlgeschlagen: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            analyzingId = null;
+        }
+    }
+
+    private async Task AnalyzeAll()
+    {
+        int analysed = 0, unchanged = 0, failed = 0;
+        foreach (var s in Monitor.Statuses.Where(s => Monitor.ResolveLogPath(s.Machine) is not null).ToList())
+        {
+            analyzingId = s.Machine.Id;
+            StateHasChanged();
+            try
+            {
+                var log = await Monitor.ReadLogTailAsync(s.Machine);
+                if (string.IsNullOrWhiteSpace(log)) continue;
+                var outcome = await Ingest.ImportAndAnalyzeAsync(log, LogSource.Maschine, s.Machine.Name, s.Machine.Id);
+                if (outcome.IsDuplicate) unchanged++; else analysed++;
+            }
+            catch (Exception)
+            {
+                failed++;
+            }
+        }
+        analyzingId = null;
+        duplicateFileId = null;
+        message = $"{analysed} Log(s) ausgewertet, {unchanged} unverändert" + (failed > 0 ? $", {failed} fehlgeschlagen." : ".");
+    }
+
+    private async Task Resolve(FindingEntity f)
+    {
+        try
+        {
+            await Findings.SetStatusAsync(f.Id, FindingStatus.Erledigt);
+        }
+        catch (Exception ex)
+        {
+            message = "Status konnte nicht gespeichert werden: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private static string SevPill(Severity s) => s switch
+    {
+        Severity.Kritisch => "bad",
+        Severity.Warnung => "warn",
+        _ => "info"
+    };
+
+    public void Dispose()
+    {
+        Monitor.Changed -= OnMonitorChanged;
+        Findings.Changed -= OnDataChanged;
+        ReportRepo.Changed -= OnDataChanged;
+    }
+}

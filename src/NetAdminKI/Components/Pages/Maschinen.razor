@@ -1,0 +1,266 @@
+@page "/maschinen"
+@implements IDisposable
+@inject MachineRepository Repo
+@inject MachineMonitor Monitor
+
+<PageTitle>Maschinen – NetAdmin KI</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Maschinen</h1>
+        <p class="muted">Überwachte Maschinen hinzufügen, bearbeiten oder entfernen. Nur aktive Maschinen werden angepingt und auf der Übersicht angezeigt.</p>
+    </div>
+    <button class="btn" @onclick="StartNew" disabled="@(edit is not null)">Maschine hinzufügen</button>
+</div>
+
+@if (error is not null)
+{
+    <div class="notice warn">@error</div>
+}
+@if (info is not null)
+{
+    <div class="notice">@info</div>
+}
+
+@if (edit is not null)
+{
+    <section class="panel">
+        <h2>@(isNew ? "Neue Maschine" : $"„{originalName}“ bearbeiten")</h2>
+        <form @onsubmit="Save">
+            <div class="field-row">
+                <div class="field">
+                    <label for="m-name">Name *</label>
+                    <input id="m-name" @bind="edit.Name" maxlength="100" placeholder="z. B. fs01" />
+                </div>
+                <div class="field">
+                    <label for="m-host">Host / IP-Adresse *</label>
+                    <input id="m-host" @bind="edit.Host" maxlength="255" placeholder="z. B. 10.0.0.10" />
+                </div>
+            </div>
+            <div class="field-row">
+                <div class="field">
+                    <label for="m-role">Rolle</label>
+                    <input id="m-role" @bind="edit.Role" maxlength="100" placeholder="z. B. Fileserver" />
+                </div>
+                <div class="field">
+                    <label for="m-log">Log-Pfad</label>
+                    <input id="m-log" @bind="edit.LogPath" @bind:event="oninput" maxlength="500" placeholder="z. B. /mnt/logs/fs01.log" />
+                    @if (!string.IsNullOrWhiteSpace(edit.LogPath))
+                    {
+                        if (Monitor.ResolveLogPath(edit.LogPath) is not null)
+                        {
+                            <span class="ok-text small">✓ Datei gefunden</span>
+                        }
+                        else
+                        {
+                            <span class="bad-text small">✗ Datei nicht gefunden (Pfad auf dem UI-Rechner)</span>
+                        }
+                    }
+                </div>
+            </div>
+            <label class="check"><input type="checkbox" @bind="edit.IsActive" /> Aktiv (wird überwacht)</label>
+            <div class="toolbar">
+                <button type="submit" class="btn" disabled="@saving">@(saving ? "Speichere …" : "Speichern")</button>
+                <button type="button" class="btn ghost" @onclick="CancelEdit">Abbrechen</button>
+            </div>
+        </form>
+    </section>
+}
+
+<section class="panel">
+    <h2>Registrierte Maschinen (@machines.Count)</h2>
+    @if (machines.Count == 0)
+    {
+        <p class="muted">Noch keine Maschinen angelegt.</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table class="tbl">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Rolle</th>
+                        <th>Host</th>
+                        <th>Log-Pfad</th>
+                        <th>Aktiv</th>
+                        <th>Status</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in machines)
+                    {
+                        var status = Monitor.Find(m.Id);
+                        <tr>
+                            <td><strong>@m.Name</strong></td>
+                            <td>@m.Role</td>
+                            <td class="mono">@m.Host</td>
+                            <td class="mono small">
+                                @if (string.IsNullOrWhiteSpace(m.LogPath))
+                                {
+                                    <span class="muted">–</span>
+                                }
+                                else
+                                {
+                                    <span>@m.LogPath</span>
+                                    if (Monitor.ResolveLogPath(m.LogPath) is null)
+                                    {
+                                        <span class="bad-text" title="Datei nicht gefunden"> ✗</span>
+                                    }
+                                }
+                            </td>
+                            <td>@(m.IsActive ? "ja" : "nein")</td>
+                            <td>
+                                @if (!m.IsActive)
+                                {
+                                    <span class="pill">inaktiv</span>
+                                }
+                                else if (status?.Online == true)
+                                {
+                                    <span class="pill ok">online</span>
+                                }
+                                else if (status?.Online == false)
+                                {
+                                    <span class="pill bad" title="@status.LastError">offline</span>
+                                }
+                                else
+                                {
+                                    <span class="pill">unbekannt</span>
+                                }
+                            </td>
+                            <td class="num">
+                                @if (confirmDeleteId == m.Id)
+                                {
+                                    <span class="small">Wirklich löschen?</span>
+                                    <button class="btn small danger" @onclick="() => Delete(m.Id)">Ja, löschen</button>
+                                    <button class="btn small ghost" @onclick="() => confirmDeleteId = null">Nein</button>
+                                }
+                                else
+                                {
+                                    <button class="btn small ghost" @onclick="() => StartEdit(m)" disabled="@(edit is not null)">Bearbeiten</button>
+                                    <button class="btn small ghost" @onclick="() => confirmDeleteId = m.Id">Löschen</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="muted small">Beim Löschen bleiben gespeicherte Logdateien und Auffälligkeiten erhalten, sie sind dann keiner Maschine mehr zugeordnet.</p>
+    }
+</section>
+
+@code {
+    private List<MachineEntity> machines = new();
+    private MachineEntity? edit;
+    private bool isNew;
+    private string originalName = "";
+    private bool saving;
+    private int? confirmDeleteId;
+    private string? error;
+    private string? info;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Monitor.Changed += OnMonitorChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            machines = await Repo.GetAllAsync(includeInactive: true);
+        }
+        catch (Exception ex)
+        {
+            error = "Datenbank nicht erreichbar: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private void OnMonitorChanged() => InvokeAsync(StateHasChanged);
+
+    private void StartNew()
+    {
+        edit = new MachineEntity { IsActive = true };
+        isNew = true;
+        error = info = null;
+    }
+
+    private void StartEdit(MachineEntity m)
+    {
+        // Kopie bearbeiten, damit "Abbrechen" die Tabelle nicht verändert
+        edit = new MachineEntity
+        {
+            Id = m.Id,
+            Name = m.Name,
+            Host = m.Host,
+            Role = m.Role,
+            LogPath = m.LogPath,
+            IsActive = m.IsActive
+        };
+        originalName = m.Name;
+        isNew = false;
+        error = info = null;
+    }
+
+    private void CancelEdit()
+    {
+        edit = null;
+        error = null;
+    }
+
+    private async Task Save()
+    {
+        if (edit is null) return;
+        saving = true;
+        error = info = null;
+        try
+        {
+            if (isNew)
+            {
+                await Repo.AddAsync(edit);
+                info = $"Maschine „{edit.Name}“ wurde angelegt.";
+            }
+            else
+            {
+                await Repo.UpdateAsync(edit);
+                info = $"Maschine „{edit.Name}“ wurde gespeichert.";
+            }
+            edit = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            error = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            error = "Speichern fehlgeschlagen: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task Delete(int id)
+    {
+        error = info = null;
+        try
+        {
+            var name = machines.FirstOrDefault(m => m.Id == id)?.Name;
+            if (await Repo.DeleteAsync(id))
+                info = $"Maschine „{name}“ wurde gelöscht.";
+            confirmDeleteId = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            error = "Löschen fehlgeschlagen: " + ex.GetBaseException().Message;
+        }
+    }
+
+    public void Dispose() => Monitor.Changed -= OnMonitorChanged;
+}

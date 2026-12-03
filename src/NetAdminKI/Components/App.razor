@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+
+<body>
+    <Routes @rendermode="InteractiveServer" />
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    <script>
+        window.netadmin = {
+            scrollToEnd: function (el) { if (el) { el.scrollTop = el.scrollHeight; } },
+            copy: function (text) { return navigator.clipboard ? navigator.clipboard.writeText(text) : null; }
+        };
+    </script>
+</body>
+
+</html>

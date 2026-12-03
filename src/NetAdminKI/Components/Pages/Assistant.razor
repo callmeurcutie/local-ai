@@ -1,0 +1,180 @@
+@page "/assistent"
+@implements IDisposable
+@inject LlamaCppClient Llama
+@inject LlamaSettings Settings
+@inject MachineMonitor Monitor
+@inject FindingRepository Findings
+@inject IJSRuntime JS
+
+<PageTitle>KI-Assistent – NetAdmin KI</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>KI-Assistent</h1>
+        <p class="muted">Fragen zur Fehlersuche, Wartung oder geplanten Änderungen. Der Assistent kennt den aktuellen Maschinenstatus und die letzten Auffälligkeiten.</p>
+    </div>
+    <button class="btn ghost" @onclick="Clear" disabled="@(messages.Count == 0 || busy)">Neues Gespräch</button>
+</div>
+
+@if (!Settings.UseAi)
+{
+    <div class="notice warn">Die KI ist in den Einstellungen deaktiviert. Der Assistent benötigt einen laufenden llama.cpp-Server.</div>
+}
+
+<section class="panel chat">
+    <div class="chat-log" @ref="logRef">
+        @if (messages.Count == 0)
+        {
+            <div class="chat-empty">
+                <p>Beispiele:</p>
+                @foreach (var q in Suggestions)
+                {
+                    <button class="suggestion" @onclick="() => Send(q)" disabled="@(!Settings.UseAi)">@q</button>
+                }
+            </div>
+        }
+        @foreach (var m in messages)
+        {
+            <div class="msg @m.Role @(m.IsError ? "error" : "")">
+                <span class="msg-who">@(m.Role == "user" ? "Sie" : "Assistent")</span>
+                @if (m.Role == "user")
+                {
+                    <p>@m.Content</p>
+                }
+                else if (IsThinking(m.Content))
+                {
+                    <p class="muted">denkt nach …</p>
+                }
+                else
+                {
+                    <div class="md">@((MarkupString)MarkdownLite.ToHtml(LlamaCppClient.StripThinking(m.Content)))</div>
+                }
+            </div>
+        }
+    </div>
+
+    <form class="chat-input" @onsubmit="() => Send(null)">
+        <input @bind="input" @bind:event="oninput" placeholder="Nachricht an den Assistenten …" disabled="@(busy || !Settings.UseAi)" />
+        @if (busy)
+        {
+            <button type="button" class="btn ghost" @onclick="Stop">Stopp</button>
+        }
+        else
+        {
+            <button type="submit" class="btn" disabled="@(string.IsNullOrWhiteSpace(input) || !Settings.UseAi)">Senden</button>
+        }
+    </form>
+</section>
+<p class="muted small">Der Assistent gibt nur Empfehlungen. Befehle und Konfigurationsänderungen bitte vor dem Ausführen prüfen.</p>
+
+@code {
+    private readonly List<ChatMessage> messages = new();
+    private string input = "";
+    private bool busy;
+    private CancellationTokenSource? cts;
+    private ElementReference logRef;
+
+    private static readonly string[] Suggestions =
+    {
+        "Fasse den aktuellen Netzwerkstatus zusammen und nenne Prioritäten.",
+        "Ein Switch-Port geht immer wieder down. Wie gehe ich systematisch vor?",
+        "Erstelle eine Checkliste für den Tausch einer defekten RAID-Festplatte am Fileserver.",
+        "Clients bekommen keine IP-Adresse per DHCP. Welche Ursachen kommen in Frage?"
+    };
+
+    private static bool IsThinking(string content) =>
+        content.Length == 0 || (content.Contains("<think>") && !content.Contains("</think>"));
+
+    private async Task<string> SystemPromptAsync()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Du bist ein lokaler KI-Assistent für Netzwerkadministration und unterstützt IT-Fachkräfte. " +
+                      "Antworte auf Deutsch, präzise und praxisnah, in Markdown. " +
+                      "Gib konkrete Schritte und Befehle an, weise aber darauf hin, dass Änderungen an produktiven Systemen " +
+                      "vorher geprüft und manuell ausgeführt werden müssen.");
+        sb.AppendLine("Aktueller Maschinenstatus:");
+        foreach (var s in Monitor.Statuses)
+            sb.AppendLine($"- {s.Machine.Name} ({s.Machine.Role}, {s.Machine.Host}): " +
+                          (s.Online == true ? "online" : s.Online == false ? "nicht erreichbar" : "unbekannt"));
+        List<string> findings;
+        try
+        {
+            findings = (await Findings.GetOpenAsync())
+                .Take(20)
+                .Select(f => $"- [{f.Severity}] {f.SourceName}, {f.Category}: {f.Title}")
+                .ToList();
+        }
+        catch (Exception)
+        {
+            findings = new List<string>();   // Datenbank nicht erreichbar -> Chat funktioniert trotzdem
+        }
+        if (findings.Count > 0)
+        {
+            sb.AppendLine("Offene Auffälligkeiten:");
+            foreach (var f in findings) sb.AppendLine(f);
+        }
+        return sb.ToString();
+    }
+
+    private async Task Send(string? text)
+    {
+        var question = (text ?? input).Trim();
+        if (question.Length == 0 || busy) return;
+
+        input = "";
+        messages.Add(new ChatMessage("user", question));
+        var reply = new ChatMessage("assistant", "");
+        messages.Add(reply);
+        busy = true;
+        cts = new CancellationTokenSource();
+
+        var history = new List<ChatMessage> { new("system", await SystemPromptAsync()) };
+        history.AddRange(messages.Where(m => m != reply && !m.IsError).TakeLast(12));
+
+        try
+        {
+            var lastRender = DateTime.MinValue;
+            await foreach (var chunk in Llama.StreamAsync(history, cts.Token))
+            {
+                reply.Content += chunk;
+                if ((DateTime.Now - lastRender).TotalMilliseconds > 60)
+                {
+                    lastRender = DateTime.Now;
+                    StateHasChanged();
+                    await ScrollDown();
+                }
+            }
+            if (reply.Content.Trim().Length == 0) reply.Content = "_(keine Antwort erhalten)_";
+        }
+        catch (OperationCanceledException)
+        {
+            reply.Content += "\n\n_(abgebrochen)_";
+        }
+        catch (Exception ex)
+        {
+            reply.IsError = true;
+            reply.Content = "**Fehler:** Der llama.cpp-Server ist nicht erreichbar oder hat einen Fehler gemeldet.\n\n" + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+            cts.Dispose();
+            cts = null;
+        }
+        StateHasChanged();
+        await ScrollDown();
+    }
+
+    private async Task ScrollDown()
+    {
+        try { await JS.InvokeVoidAsync("netadmin.scrollToEnd", logRef); }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void Stop() => cts?.Cancel();
+
+    private void Clear() => messages.Clear();
+
+    public void Dispose() => cts?.Cancel();
+}

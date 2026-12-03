@@ -1,0 +1,8 @@
+Dec  2 02:30:00 fs01 CRON[1201]: (root) CMD (/usr/local/bin/backup.sh)
+Dec  2 02:41:17 fs01 kernel: md/raid1:md0: Disk failure on sdb1, disabling device. Operation continuing on 1 devices.
+Dec  2 02:41:18 fs01 mdadm[702]: Fail event detected on md device /dev/md0, component device /dev/sdb1
+Dec  2 05:00:12 fs01 smartd[655]: Device: /dev/sdb [SAT], 24 Currently unreadable (pending) sectors
+Dec  2 07:45:03 fs01 smbd[1402]: connect to service Projekte initially as user t.becker
+Dec  2 09:12:44 fs01 smbd[1402]: share 'Projekte': disk full, write failed for user t.becker
+Dec  2 09:12:45 fs01 smbd[1402]: quota exceeded on /srv/projekte (100% used)
+Dec  2 09:30:10 fs01 systemd[1]: Started Session 48 of user admin.

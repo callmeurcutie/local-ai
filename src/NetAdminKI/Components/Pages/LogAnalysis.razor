@@ -1,0 +1,361 @@
+@page "/logs"
+@implements IDisposable
+@inject LogIngestService Ingest
+@inject LogFileRepository LogFiles
+@inject FindingRepository Findings
+@inject MachineMonitor Monitor
+@inject LlamaSettings Settings
+
+<PageTitle>Log-Analyse – NetAdmin KI</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Log-Analyse</h1>
+        <p class="muted">Logs einfügen, hochladen oder von einer Maschine laden. Das Log wird gespeichert, analysiert und die Auffälligkeiten werden mit Lösungsvorschlägen abgelegt.</p>
+    </div>
+</div>
+
+<section class="panel">
+    <div class="toolbar">
+        <div class="field inline">
+            <label for="src">Quelle</label>
+            <input id="src" @bind="sourceName" placeholder="z. B. Dateiname" />
+        </div>
+        <label class="btn ghost file-btn">
+            Datei hochladen
+            <InputFile OnChange="OnFile" accept=".log,.txt,.csv" />
+        </label>
+        <span class="spacer"></span>
+        <span class="muted small">Von Maschine laden:</span>
+        @foreach (var s in Monitor.Statuses.Where(s => Monitor.ResolveLogPath(s.Machine) is not null))
+        {
+            <button class="btn small ghost" @onclick="() => LoadFromMachine(s)">@s.Machine.Name</button>
+        }
+    </div>
+
+    <textarea class="log-input" @bind="logText" @bind:after="OnTextEdited" spellcheck="false"
+              placeholder="Logzeilen hier einfügen, z. B.&#10;Dec  2 08:14:02 fs01 smbd[1402]: share 'Projekte': disk full, write failed"></textarea>
+
+    <div class="toolbar">
+        <span class="muted small">@LineCount Zeile(n) · Herkunft: @SourceLabel · Modus: @(Settings.UseAi ? "KI (llama.cpp)" : "regelbasiert")</span>
+        <span class="spacer"></span>
+        @if (busy)
+        {
+            <button class="btn ghost" @onclick="Cancel">Abbrechen</button>
+        }
+        <button class="btn" @onclick="Analyze" disabled="@(busy || string.IsNullOrWhiteSpace(logText))">
+            @(busy ? "Analysiere …" : "Speichern & analysieren")
+        </button>
+    </div>
+
+    @if (info is not null)
+    {
+        <div class="notice">@info</div>
+    }
+
+    @if (duplicate is not null)
+    {
+        <div class="notice warn">
+            Dieses Log wurde bereits am @duplicate.ImportedAt.ToLocalTime().ToString("dd.MM.yyyy 'um' HH:mm") importiert
+            („@duplicate.SourceName“). Erneut analysieren? Die bisherigen Auffälligkeiten werden dabei ersetzt.
+            <div class="toolbar">
+                <button class="btn small" disabled="@busy" @onclick="() => Reanalyze(duplicate.Id)">Erneut analysieren</button>
+                <button class="btn small ghost" @onclick="() => ShowStored(duplicate.Id, duplicate.SourceName)">Vorhandene Ergebnisse anzeigen</button>
+                <button class="btn small ghost" @onclick="() => duplicate = null">Abbrechen</button>
+            </div>
+        </div>
+    }
+</section>
+
+@if (busy)
+{
+    <section class="panel loading">
+        <div class="spinner"></div>
+        <p>Das lokale Modell wertet die Logs aus. Je nach Hardware kann das einige Sekunden bis Minuten dauern.</p>
+    </section>
+}
+
+@if (view is not null)
+{
+    <section class="panel">
+        <div class="result-head">
+            <h2>@view.Findings.Count Auffälligkeit(en) in „@view.Title“</h2>
+            <span class="muted small">@view.Meta</span>
+        </div>
+        @if (view.Note is not null)
+        {
+            <div class="notice warn">@view.Note</div>
+        }
+        @if (view.Findings.Count == 0)
+        {
+            <p class="muted">Keine Probleme erkannt.</p>
+        }
+        else
+        {
+            <CategoryBars Findings="view.Models" />
+        }
+    </section>
+
+    @foreach (var f in view.Findings)
+    {
+        <FindingCard Finding="f.ToModel()" Status="f.Status" Busy="statusBusy" OnToggleStatus="() => ToggleStatus(f)" />
+    }
+
+    <p class="muted small">Hinweis: Die Vorschläge sind Empfehlungen. Änderungen an produktiven Systemen werden nicht automatisch durchgeführt.</p>
+}
+
+<section class="panel">
+    <h2>Gespeicherte Logdateien</h2>
+    @if (history.Count == 0)
+    {
+        <p class="muted">Noch keine Logdateien gespeichert.</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table class="tbl">
+                <thead>
+                    <tr>
+                        <th>Importiert</th>
+                        <th>Quelle</th>
+                        <th>Herkunft</th>
+                        <th class="num">Zeilen</th>
+                        <th>Zuletzt analysiert</th>
+                        <th class="num">Auffälligkeiten</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var h in history)
+                    {
+                        <tr>
+                            <td class="mono">@h.ImportedAt.ToLocalTime().ToString("dd.MM. HH:mm")</td>
+                            <td>@h.SourceName</td>
+                            <td>@Label(h.Source)@(h.MachineName is not null ? $" ({h.MachineName})" : "")</td>
+                            <td class="num">@h.LineCount</td>
+                            <td class="mono">@(h.LastAnalyzedAt?.ToLocalTime().ToString("dd.MM. HH:mm") ?? "–")</td>
+                            <td class="num">@h.FindingCount</td>
+                            <td class="num">
+                                <button class="btn small ghost" @onclick="() => ShowStored(h.Id, h.SourceName)">Anzeigen</button>
+                                <button class="btn small ghost" disabled="@busy" @onclick="() => Reanalyze(h.Id)">Neu analysieren</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="muted small">Rohdateien werden nach Ablauf der Aufbewahrungsfrist gelöscht (siehe Einstellungen); ihre Auffälligkeiten bleiben erhalten.</p>
+    }
+</section>
+
+@code {
+    /// <summary>Was gerade unter dem Eingabefeld angezeigt wird.</summary>
+    private sealed class ResultView
+    {
+        public string Title { get; init; } = "";
+        public string Meta { get; init; } = "";
+        public string? Note { get; init; }
+        public List<FindingEntity> Findings { get; init; } = new();
+        public List<Finding> Models => Findings.Select(f => f.ToModel()).ToList();
+    }
+
+    private string logText = "";
+    private string sourceName = "Manuelle Eingabe";
+    private LogSource sourceType = LogSource.Eingefuegt;
+    private int? machineId;
+
+    private bool busy;
+    private bool statusBusy;
+    private string? info;
+    private LogFileEntity? duplicate;
+    private ResultView? view;
+    private List<LogFileSummary> history = new();
+    private CancellationTokenSource? cts;
+
+    private int LineCount => logText.Split('\n').Count(l => !string.IsNullOrWhiteSpace(l));
+    private string SourceLabel => Label(sourceType);
+
+    private static string Label(LogSource s) => s switch
+    {
+        LogSource.Upload => "Upload",
+        LogSource.Maschine => "Maschine",
+        _ => "Eingefügt"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Findings.Changed += OnFindingsChanged;
+        await LoadHistoryAsync();
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        try
+        {
+            history = await LogFiles.ListAsync(20);
+        }
+        catch (Exception ex)
+        {
+            info = "Datenbank nicht erreichbar: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private void OnFindingsChanged() => InvokeAsync(async () =>
+    {
+        await LoadHistoryAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadFromMachine(MachineStatus s)
+    {
+        var text = await Monitor.ReadLogTailAsync(s.Machine);
+        if (text is null) return;
+        logText = text;
+        sourceName = s.Machine.Name;
+        sourceType = LogSource.Maschine;
+        machineId = s.Machine.Id;
+        info = null;
+        duplicate = null;
+    }
+
+    /// <summary>Wurde der Text von Hand verändert, ist er kein unverändertes Maschinen-Log mehr.</summary>
+    private void OnTextEdited()
+    {
+        if (sourceType == LogSource.Maschine)
+        {
+            sourceType = LogSource.Eingefuegt;
+            machineId = null;
+        }
+    }
+
+    private async Task OnFile(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            logText = await reader.ReadToEndAsync();
+            sourceName = e.File.Name;
+            sourceType = LogSource.Upload;
+            machineId = null;
+            duplicate = null;
+            info = $"Datei „{e.File.Name}“ geladen ({e.File.Size / 1024.0:0.0} KB).";
+        }
+        catch (Exception ex)
+        {
+            info = "Datei konnte nicht gelesen werden: " + ex.Message;
+        }
+    }
+
+    private async Task Analyze()
+    {
+        await RunAsync(async token =>
+        {
+            var outcome = await Ingest.ImportAndAnalyzeAsync(logText, sourceType, sourceName, machineId, token);
+            if (outcome.IsDuplicate)
+            {
+                duplicate = outcome.LogFile;
+                return;
+            }
+            ShowOutcome(outcome);
+        });
+    }
+
+    private async Task Reanalyze(long logFileId)
+    {
+        await RunAsync(async token =>
+        {
+            var outcome = await Ingest.ReanalyzeAsync(logFileId, token);
+            ShowOutcome(outcome);
+        });
+    }
+
+    private async Task RunAsync(Func<CancellationToken, Task> work)
+    {
+        busy = true;
+        info = null;
+        duplicate = null;
+        cts = new CancellationTokenSource();
+        try
+        {
+            await work(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            info = "Analyse abgebrochen.";
+        }
+        catch (Exception ex)
+        {
+            info = "Fehler: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            busy = false;
+            cts.Dispose();
+            cts = null;
+        }
+        await LoadHistoryAsync();
+    }
+
+    private void ShowOutcome(IngestOutcome outcome)
+    {
+        var r = outcome.Result!;
+        view = new ResultView
+        {
+            Title = outcome.LogFile.SourceName,
+            Meta = $"{(r.UsedAi ? $"KI ({Settings.Model})" : "Regelbasiert")} · {outcome.LogFile.LineCount} Zeilen · {r.DurationMs / 1000.0:0.0} s",
+            Note = r.Note,
+            Findings = outcome.Findings
+        };
+    }
+
+    private async Task ShowStored(long logFileId, string title)
+    {
+        try
+        {
+            var list = await Findings.GetForLogFileAsync(logFileId);
+            var first = list.FirstOrDefault();
+            view = new ResultView
+            {
+                Title = title,
+                Meta = first is null
+                    ? "Gespeichertes Ergebnis"
+                    : $"{(first.Mode == AnalysisMode.Ki ? $"KI ({first.ModelName})" : "Regelbasiert")} · analysiert am {first.AnalyzedAt.ToLocalTime():dd.MM.yyyy HH:mm}",
+                Note = first?.Note,
+                Findings = list
+            };
+            duplicate = null;
+        }
+        catch (Exception ex)
+        {
+            info = "Ergebnisse konnten nicht geladen werden: " + ex.GetBaseException().Message;
+        }
+    }
+
+    private async Task ToggleStatus(FindingEntity f)
+    {
+        statusBusy = true;
+        try
+        {
+            var next = f.Status == FindingStatus.Offen ? FindingStatus.Erledigt : FindingStatus.Offen;
+            if (await Findings.SetStatusAsync(f.Id, next))
+                f.Status = next;
+        }
+        catch (Exception ex)
+        {
+            info = "Status konnte nicht gespeichert werden: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            statusBusy = false;
+        }
+    }
+
+    private void Cancel() => cts?.Cancel();
+
+    public void Dispose()
+    {
+        Findings.Changed -= OnFindingsChanged;
+        cts?.Cancel();
+    }
+}

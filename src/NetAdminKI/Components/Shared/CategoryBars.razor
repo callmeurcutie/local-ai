@@ -1,0 +1,19 @@
+@* Verteilung der Auffälligkeiten auf die Fehlerkategorien *@
+<div class="bars">
+    @foreach (var cat in Categories.All)
+    {
+        var n = Findings.Count(f => f.Category == cat);
+        var pct = Max == 0 ? 0 : n * 100.0 / Max;
+        <div class="bar-row">
+            <span class="bar-label">@cat</span>
+            <span class="bar-track"><span class="bar-fill @Categories.CssClass(cat)" style="width:@(pct.ToString("0", System.Globalization.CultureInfo.InvariantCulture))%"></span></span>
+            <span class="bar-num">@n</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<Finding> Findings { get; set; } = Array.Empty<Finding>();
+
+    private int Max => Categories.All.Select(c => Findings.Count(f => f.Category == c)).DefaultIfEmpty(0).Max();
+}
