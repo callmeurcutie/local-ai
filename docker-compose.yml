@@ -8,9 +8,9 @@ services:
       POSTGRES_USER: netadmin
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Bitte POSTGRES_PASSWORD in der .env-Datei setzen}
     ports:
-      - "127.0.0.1:5432:5432"   # nur lokal erreichbar
+      - "127.0.0.1:5432:5432"   
     volumes:
-      - pgdata:/var/lib/postgresql/data   # Daten bleiben bei Neustart erhalten
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U netadmin -d netadminki"]
       interval: 5s

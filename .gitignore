@@ -6,5 +6,6 @@ obj/
 src/NetAdminKI/Berichte/
 *.gguf
 .env
+.env.example
 logs/*
 !logs/.gitkeep
