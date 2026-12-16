@@ -1,2 +1,102 @@
 [
+  {
+    "id": 1,
+    "expected": "DNS/DHCP",
+    "log": "Dec  2 07:58:11 dc01 dhcpd[911]: DHCPDISCOVER from 00:1a:2b:3c:4d:5e via eth0: network 10.0.20.0/24: no free leases"
+  },
+  {
+    "id": 2,
+    "expected": "DNS/DHCP",
+    "log": "Dec  2 08:02:40 dc01 named[812]: zone intranet.local/IN: refresh: failure trying master 10.0.0.3#53"
+  },
+  {
+    "id": 3,
+    "expected": "DNS/DHCP",
+    "log": "02.12.2026 08:05:13 pc-labor-07 DNS-Client: Die Namensauflösung für fs01.intranet.local ist fehlgeschlagen (SERVFAIL)."
+  },
+  {
+    "id": 4,
+    "expected": "DNS/DHCP",
+    "log": "Dec  2 08:06:55 web01 systemd-resolved[402]: nameserver 10.0.0.2 is not responding, using degraded feature set"
+  },
+  {
+    "id": 5,
+    "expected": "Sicherheit/Authentifizierung",
+    "log": "Dec  2 03:14:09 fw01 sshd[2211]: Failed password for invalid user admin from 185.23.11.4 port 50122 ssh2"
+  },
+  {
+    "id": 6,
+    "expected": "Sicherheit/Authentifizierung",
+    "log": "02.12.2026 08:11:30 dc01 Security EventID 4625: Ein Konto konnte nicht angemeldet werden. Benutzer: m.schulz, Fehlercode 0xC000006A"
+  },
+  {
+    "id": 7,
+    "expected": "Sicherheit/Authentifizierung",
+    "log": "Dec  2 06:00:01 web01 certwatch: SSL certificate /etc/ssl/web01.crt expires in 3 days"
+  },
+  {
+    "id": 8,
+    "expected": "Speicher/Fileserver",
+    "log": "Dec  2 09:12:44 fs01 smbd[1402]: share 'Projekte': disk full, write failed for user t.becker"
+  },
+  {
+    "id": 9,
+    "expected": "Speicher/Fileserver",
+    "log": "Dec  2 02:41:17 fs01 kernel: md/raid1:md0: Disk failure on sdb1, disabling device. Operation continuing on 1 devices."
+  },
+  {
+    "id": 10,
+    "expected": "Speicher/Fileserver",
+    "log": "Dec  2 02:43:02 fs01 kernel: EXT4-fs error (device sda3): remounting filesystem read-only"
+  },
+  {
+    "id": 11,
+    "expected": "Speicher/Fileserver",
+    "log": "Dec  2 05:00:12 fs01 smartd[655]: Device: /dev/sdc [SAT], 8 Currently unreadable (pending) sectors"
+  },
+  {
+    "id": 12,
+    "expected": "Hardware/Ressourcen",
+    "log": "Dec  2 10:21:08 web01 kernel: Out of memory: Killed process 3312 (java) total-vm:8123456kB"
+  },
+  {
+    "id": 13,
+    "expected": "Hardware/Ressourcen",
+    "log": "Dec  2 13:37:00 srv-virt01 ipmi: CPU1 Temperature 92 C above upper critical threshold"
+  },
+  {
+    "id": 14,
+    "expected": "Hardware/Ressourcen",
+    "log": "Dec  2 13:40:22 srv-virt01 ipmi: Power Supply 2: lost AC input, redundancy degraded"
+  },
+  {
+    "id": 15,
+    "expected": "Netzwerk/Konnektivität",
+    "log": "Dec  2 11:02:18 sw-core %LINK-3-UPDOWN: Interface GigabitEthernet1/0/24, changed state to down"
+  },
+  {
+    "id": 16,
+    "expected": "Netzwerk/Konnektivität",
+    "log": "Dec  2 11:05:51 sw-core %SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port Gi1/0/12 with BPDU Guard enabled. Disabling port."
+  },
+  {
+    "id": 17,
+    "expected": "Netzwerk/Konnektivität",
+    "log": "Dec  2 11:20:00 fw01 dpinger: Gateway WAN_DHCP: packet loss 35%, latency 480ms"
+  },
+  {
+    "id": 18,
+    "expected": "Dienste/Anwendungen",
+    "log": "Dec  2 12:00:03 web01 systemd[1]: apache2.service: Failed with result 'exit-code'."
+  },
+  {
+    "id": 19,
+    "expected": "Dienste/Anwendungen",
+    "log": "02.12.2026 12:15:40 dc01 Service Control Manager EventID 7031: Der Dienst „Druckwarteschlange“ wurde unerwartet beendet."
+  },
+  {
+    "id": 20,
+    "expected": "Netzwerk/Konnektivität",
+    "log": "02.12.2026 12:30:12 pc-labor-03 ping 10.0.0.10: Zeitüberschreitung der Anforderung / Destination host unreachable"
+  }
 ]
